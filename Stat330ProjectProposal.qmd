@@ -1,0 +1,192 @@
+---
+title: "STAT 330 Final Project Proposal"
+subtitle: "NBA Height and Success Analysis"
+authors: Scott Merling, Joseph Christensen, and Arianna Haynie
+format: 
+  html:
+    embed-resources: true 
+---
+
+```{=html}
+<style type="text/css">
+h1.title {
+  font-size: 40px;
+  text-align: center;
+}
+</style>
+```
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(GGally)
+```
+
+# 1. Group Members and Confirmation That You Have Read Final Project Instructions
+
+The members of our group are Joseph Christensen, Scott Merling, and Arianna Haynie. Each member of our group has read the full 5-page project instructions document.
+
+# 2. Data Set
+
+We are using a combined dataset from the 2024-2025 NBA season. We combined the NBA Wingspan & Performance data-set from the SCORE Sports data repository with the 2024-2025 NBA Player Stats from Basketball Reference. It contains data for each player on the following variables: height, wingspan, difference in height and wingspan (ape index), Average distance (in feet) of field goal attempts, minutes played, percentage of field goal attempts that are dunks, BPM, and VORP. BPM stands for Box Plus/Minus, which estimates how much a player helps or hurts their team per 100 possessions, compared to an average player. VORP stands for Value Over Replacement Player, which measures the impact a player had across an entire season compared to a "replacement-level" or "bench" player.
+
+```{r}
+NBA_data <- read_csv("nba.csv")
+head(NBA_data)
+```
+
+# 3. Potential Questions of Interest
+
+Is there a statistically significant relationship between player height/wingspan and measures of player value such as BPM or VORP?
+
+Does the height and wingspan of a player predict where they will typically shoot the ball?
+
+Predicting the value of players entering the draft can be difficult for NBA scouts. College basketball is very different than the NBA, so often it is hard to gauge how much a player will actually contribute just based on their college performance. Studying the relationship between height, ape index, and player value could provide an objective measure of player potential to help make these decisions. Using height and wingspan to predict where certain players will typically shoot can help teams plan defensive strategy.
+
+# 4. Exploratory Data Analysis
+
+```{r}
+lm <- lm(BPM ~ VORP + Height + Wingspan + ApeIndex + AvgFGDist + MinPlayed + DunkRate, data = NBA_data)
+summary(lm)
+model_data <- model.frame(lm)
+ggpairs(model_data)
+```
+
+From this pairs plot, we found the relationship between BPM and VORP to be very interesting, we expected it to be more linear, but since VORP is a function of BPM and time played, it makes sense that it would stay constant until BPM becomes > 0 and then VORP starts to rise since these players are getting more time on the court. We also found it very interesting how many of the DunkRate plots have some exponential behavior.
+
+```{r}
+ggplot(NBA_data, mapping = aes(x = Height, y = DunkRate)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = F) +
+  theme_bw()
+
+ggplot(NBA_data, mapping = aes(x = Height, y = AvgFGDist)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = F) +
+  theme_bw()
+```
+
+Another interesting pattern we observed is that height appears to be correlated with both dunk rate and average field goal distance. Height has a positive association with dunk rate and a negative association with field goal distance. It makes sense that as a player's height gets taller, they are more likely to dunk the ball, and less likely to make shots from far away.
+
+```{r}
+ggplot(NBA_data, mapping = aes(x = MinPlayed, y = BPM)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = F) +
+  theme_bw()
+```
+
+The last interesting thing we noticed was how directly correlated minutes played is with BPM. This is especially interesting because this could be interpreted as meaning more minutes played leads to a higher BPM, suggesting that real experience leads to an improved BPM. However, this could also be more related to correlation than causation, due to coaches being more likely to put their higher BPM players out on the court than their lower BPM players.
+
+# 5. Preliminary Model Fit
+
+We are going to observe height as the explanatory variable and BPM as the response variable in our model. We believe that this is an interesting relationship to study due to how much people attribute success in the NBA to genetic makeup/height. Especially with upcoming NBA stars like Chet Holmgren and Victor Wembanyama, we think it would be interesting to estimate how much of their success is due to their height.
+
+$$\begin{align}
+    BPM_i &= \beta_0 + \beta_1 \times Height_i + \epsilon_i \\ 
+    \epsilon_i &\stackrel{iid}{\sim} N(0, \sigma^2) 
+    \end{align} $$
+
+```{r}
+# Fitting the Model
+bpmLM <- lm(BPM ~ Height, data = NBA_data)
+```
+
+```{r}
+# Linearity Assumption
+ggplot(data = NBA_data) +
+  geom_point(mapping = aes(x = Height, y = BPM)) +
+  labs(
+    y = "NBA player's BPM",
+    x = "NBA player's Height",
+    title = "Relationship Between Height and BPM"
+  ) +
+  theme_bw()
+
+ggplot(mapping = aes(x = bpmLM$fitted.values, y = bpmLM$residuals)) +
+  geom_point() +
+  geom_abline(slope = 0, intercept = 0, color = "blue", linewidth = 0.8) +
+  labs(
+    x = "Fitted Values",
+    y = "Residuals",
+    title = "Height and BPM Fitted vs. Residuals Plot"
+  ) +
+  theme_bw()
+```
+
+From both the scatter plot and the fitted vs. residuals plot, we have determined that the linearity assumption is not violated. In both plots, there is no sign of an exponential or logarithmic trend.
+
+Since for the most part, one player's BPM is independent of other NBA players, the Independence assumption is not violated. Of course, there might be some minor intra-team correlations for BPM, but we believe this will be quite minimal.
+
+```{r}
+# Normality Assumption
+ggplot(bpmLM) +
+  geom_histogram(mapping = aes(bpmLM$residuals), bins = 15) +
+  theme_bw()
+
+plot(bpmLM, which = 2)
+```
+
+From looking at these plots, we believe that the normality assumption is met. Although the plots highlight a few data points that are big outliers, the overall distribution of the residuals looks normal.
+
+```{r}
+# Equal Variance Assumption
+ggplot(mapping = aes(x = bpmLM$fitted.values, y = bpmLM$residuals)) +
+  geom_point() +
+  geom_abline(slope = 0, intercept = 0, color = "blue", linewidth = 0.8) +
+  labs(
+    x = "Fitted Values",
+    y = "Residuals",
+    title = "Height and BPM Fitted vs. Residuals Plot"
+  ) +
+  theme_bw()
+```
+
+Looking at the Fitted vs. Residuals Plot we think that the equal variance assumption is met. Although there are a few residuals that are outliers, the variance of the residuals is mostly uniform.
+
+Overall, we think that our model is appropriate to run a regression analysis on, due to it sufficiently meeting all of the needed assumptions.
+
+```{r}
+summary(bpmLM)
+```
+
+From this summary of our LM object, we can see that Height has an effect of 0.163, which means that for each additional inch of height an NBA player has, we expect their BPM to go up by 0.163 points. Our intercept is -13.322, which means that if there were an NBA player that was 0 inches tall, we would expect their BPM to be -13.322 points.
+
+For the coefficients in our model, their standard errors measure the uncertainty in the estimate. For the intercept, we have a standard error of 3.679, so we would expect in repeated sampling the standard deviation of possible estimated intercepts to be 
+3.679. For our slope, we have a standard error of 0.047, so we would expect in repeated sampling the standard deviation of possible estimated slopes to be 0.047.
+
+```{r}
+Height_grid <- seq(min(NBA_data$Height), max(NBA_data$Height), length.out = 100)
+Height_CI <- predict(bpmLM, 
+                   level = 0.95,
+                   newdata = data.frame(Height = Height_grid),
+                   interval = "confidence") |>
+  as_tibble() |>
+  mutate(Height = Height_grid) |>
+  rename("Runoff" = fit)
+
+Height_PI <- predict(bpmLM, 
+                   level = 0.95,
+                   newdata = data.frame(Height = Height_grid),
+                   interval = "prediction") |>
+  as_tibble() |>
+  mutate(Height = Height_grid) |>
+  rename("Runoff" = fit)
+
+ggplot(data = NBA_data) +
+  geom_point(mapping = aes(x = Height, y = BPM)) +
+  labs(
+    y = "NBA player's BPM",
+    x = "NBA player's Height",
+    title = "Relationship Between Height and BPM"
+  ) +
+  theme_bw() +
+  geom_smooth(mapping = aes(x = Height, y = BPM),
+              method = "lm", se = FALSE) +
+  geom_line(data = Height_CI, aes(x = Height, y = lwr), color = "red") +
+  geom_line(data = Height_CI, aes(x = Height, y = upr), color = "red") +
+  geom_line(data = Height_PI, aes(x = Height, y = lwr), color = "gold2") +
+  geom_line(data = Height_PI, aes(x = Height, y = upr), color = "gold2")
+```
+
+The uncertainty in our data is exemplified by this plot with the confidence interval of y at certain values of x shown by the red line, and the prediction interval of y at certain values of x shown by the yellow line.
+
+From our work in the proposal we have determined that height has a positive but small effect on a player's BPM. Height also only explains a small amount of the variability in NBA players BPM, roughly only explaining 2.7%. Overall, height contributes to player performance, but understanding an NBA player’s true impact requires looking at multiple factors, including skill, play style, and experience.

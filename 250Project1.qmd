@@ -1,0 +1,49 @@
+---
+title: "STAT 250 Project 1"
+author: "Arianna Haynie"
+format: pdf
+echo: FALSE
+---
+
+I'll be using the Caitlin Clark rookie WNBA season data-set from SCORE Sports Data Repository. Each row is a game of the 2024 season, with 40 games in total. Each game has stats about the game itself (location, opposing team, result, date, and score), and Caitlin's personal stats for the game (points, shooting percentages, assists, boards, minutes played, etc.)
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(janitor)
+clark <- read_csv("caitlin_clark_rookie_season.csv", skip = 1) |> 
+  select(-1) |> 
+  clean_names()
+clark$game_number <- nrow(clark):1
+```
+
+```{r}
+clark |> 
+  ggplot(aes(x = game_number, y = pts))+
+  geom_point(aes(color = min))+
+  geom_smooth(color = "darkblue", method = lm, se = F)+
+  scale_color_gradient(low = "gold", high = "darkred")+
+  labs(title = "Caitlin Clark Rookie Season Points Progression",
+       x = "game number", 
+       y = "points scored", 
+       color = "minutes played")
+```
+
+This plot shows how many points Caitlin Clark scored in each game of her rookie season, from start to finish. As the smoother shows, Caitlin improved and scored more points in each game as the season went on. There were some outliers in the data, such as Caitlin's last game in which she had only 8 points. This variation can be explained by how many minutes she played (in this case only 20), so the color of the points expresses this variable to add further insight to the pattern in the data.
+
+
+
+
+```{r}
+clark |> 
+  ggplot(aes(x = ft_percent))+
+  geom_histogram(bins = 10, position = "dodge", color = "white",
+                 aes(fill = location))+
+  facet_wrap(~location)+
+  theme(strip.background = element_rect(fill = "gold3"))+
+  scale_fill_manual(values = c("HOME" = "darkblue", "AWAY" = "darkred"))+
+  labs(title = "Caitlin Clark Free Throw Percentage",
+       subtitle = "faceted by location",
+       x = "Free Throw Percentage")
+```
+
+This histogram shows the distribution of Caitlin's free throw percentage. It is faceted by location to compare her percentage in home games and away games. As shown by the plots, she is a much more consistent free throw shooter at home than away. This presents evidence proving that playing in different environments can put players under more stress and impact their performance, especially when they do not have the home-field advantage.

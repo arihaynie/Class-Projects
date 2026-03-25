@@ -1,0 +1,106 @@
+---
+title: "STAT 250 Project 2"
+subtitle: "the 10 second challenge"
+authors: Arianna Haynie and Spencer Crawford
+format: html
+---
+```{r setup, include = FALSE}
+library(tidyverse)
+```
+**Experiment**
+
+In class, we ran a brief experiment to see how good people are at estimating the passage of
+time without using a clock. Students were grouped into pairs, where they then took turns trying to estimate 10 seconds with their partner. One student acted as the counter using a stopwatch, while the other counted to themselves and yelled out "stop" when they felt that 10 seconds had passed. The actual time that had passed was recorded, and the students switched roles. 
+
+Since the second person in each pair observed the first attempt before making their own estimate, we can examine whether this prior exposure affects their ability to correctly estimate time. We define the “control” group as those who went first (no prior exposure) and the “treatment” group as those who went second (having observed one attempt).
+
+Let y1 = (y11, y12, . . . , y1n1 ) denote the recorded times for the first participants (control
+group), and let y2 = (y21, y22, . . . , y2n2 ) denote the recorded times for the second participants
+(treatment group), where n1 and n2 are the respective sample sizes.
+
+**Research Question 1**
+
+Does going first or second significantly impact how accurately one is able to estimate time passing?
+```{r, echo = FALSE}
+set.seed(123)
+# Control (Went First)
+y1 <- c(
+  11.11, 9.85, 8.86, 8.65, 9.95, 12.51, 10.5, 10.67, 12.6,
+  11.21, 8.4, 12.58, 10.46, 12.54, 9.53, 9.96, 8.39, 8.91,
+  9.01, 8.56, 12.09, 10.35
+)
+# Treatment (Went Second)
+y2 <- c(
+  8.16, 10.06, 12.02, 11.42, 10.45, 10.48, 9.53, 9.6, 11.38,
+  9.56, 10.63, 10.03, 11.33, 10.54, 8.96, 11.59, 11.03,
+  10.15, 11.71, 11.41, 9.14, 10.13
+)
+
+permutation.test <- function(y1, y2, B = 100, alpha = 0.05){
+  # calculate observed statistic
+  observed <- mean(y1) - mean(y2) 
+
+  # combine the data
+  ycomb <- c(y1, y2)
+  n <- length(y1)
+ 
+ # initialize empty vector to store test statistics
+ permuted <- rep(NA, B)
+ 
+ # for loop to run permutations
+ for(i in 1:B){
+   perm <- sample(ycomb)
+   y1p <- perm[1:n]
+   y2p <- perm[(n+1):length(ycomb)]
+   permuted[i] <- mean(y1p) - mean(y2p)
+ }
+ p_value <- sum(abs(permuted) >= abs(observed)) / B
+ conclusion <- ifelse(p_value < alpha, "reject", "fail to reject")
+ return(list(observed = observed,
+             permuted = permuted,
+             p_value = p_value,
+             conclusion = conclusion))
+}
+test <- permutation.test(y1, y2, B = 1000, alpha = 0.05)
+ggplot(data.frame(permuted = test$permuted), mapping = aes(x = permuted)) +
+  geom_histogram() +
+  geom_vline(xintercept = test$observed, color = "red") +
+  labs(x = "Permuted Test Statistic")
+```
+
+We performed a two-sided permutation test for difference in means to test this question. The histogram shows the permuted sampling distribution, with the red line representing the observed difference in means from our sample. With a p-value of 0.77 we fail to reject the null hypothesis and conclude that having no prior exposure or having observed one attempt doesn't significantly affect time estimation accuracy. 
+
+**Research Question 2**
+
+Is there significantly different variability between those who go first and those who go second? 
+```{r, echo = FALSE}
+set.seed(123)
+permutation.test.sd <- function(y1, y2, B = 100, alpha = 0.05){
+  observed <- sd(y1) - sd(y2)
+  ycomb <- c(y1, y2)
+  n <- length(y1)
+  permuted <- rep(NA, B)
+  for(i in 1:B){
+    perm <- sample(ycomb)
+    y1p <- perm[1:n]
+    y2p <- perm[(n+1):length(ycomb)]
+    permuted[i] <- sd(y1p) - sd(y2p)
+  }
+  p_value <- sum(abs(permuted) >= abs(observed)) / B
+  conclusion <- ifelse(p_value < alpha, "reject", "fail to reject")
+  return(list(observed = observed,
+              permuted = permuted,
+              p_value = p_value,
+              conclusion = conclusion))
+}
+test2 <- permutation.test.sd(y1, y2, B = 1000, alpha = 0.05)
+ggplot(data.frame(permuted = test2$permuted), mapping = aes(x = permuted)) +
+  geom_histogram() +
+  geom_vline(xintercept = test2$observed, color = "red") +
+  labs(x = "Permuted Test Statistic")
+```
+We performed a two-sided permutation test for difference in standard deviation to test this question. The histogram shows the permuted sampling distribution, with the red line representing the observed difference in standard deviation from our sample. With a p-value of 0.03 we reject the null hypothesis and claim that there is a significant difference in variability between the first group and the second group. 
+
+**Conclusion**
+
+With these results, we conclude that going first or second does not increase accuracy, but it does increase precision. Both groups had similar average estimates. However, the second group had less variability, meaning that they were all relatively closer to the 10 second mark compared to the first group. This gives us reason to believe that order does have an effect, and that those who go second will be more consistent in estimating time because of prior exposure, but not necessarily more accurate. 

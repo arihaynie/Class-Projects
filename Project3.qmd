@@ -1,0 +1,265 @@
+---
+title: "Sakila Movie Rentals Customer Analysis Report"
+author: Arianna Haynie
+format: pdf
+execute: 
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup, include = FALSE}
+library(ggplot2)
+library(patchwork)
+library(tidyverse)
+library(DBI)
+library(RMariaDB)
+
+Sys.setenv(
+  MARIADB_TLS_DISABLE_PEER_VERIFICATION = "1"
+)
+
+#Connecting to the MariaDB server
+mydb <- dbConnect(
+  RMariaDB::MariaDB(),
+  user = "stat286",
+  password = "Cougars24!",
+  dbname = "sakila",
+  host = "statdb.byu.edu"
+)
+```
+
+\
+
+**Introduction**
+
+Sakila Movie Rentals is no longer operational, but we still have a complete record of customers, DVD rentals, and revenue. The following report uses the data to help managers understand more about the customer base, what was rented, and what generated the most revenue.
+
+My report aims to answer the following 4 questions:
+
+1.  **Where are customers, and do the highest revenue countries have the biggest spenders?**
+2.  **Do a few customers generate the highest amount of revenue?**
+3.  **Do the most-rented movies come from the most popular genres?**
+4.  **How does "star power" affect movie rentals?**
+
+Each section presents a graphic followed by a brief interpretation, and the report concludes with recommendations for management. All code used can be found in the appendix.
+
+\
+
+1.  **Where are customers, and do the highest revenue countries have the biggest spenders?**
+
+I compare countries by the number of customers, total number of rentals, total revenue, and revenue per customer to see whether countries with the highest number of rentals are also the most valuable.
+
+```{r}
+q1 <- "
+SELECT country.country,
+COUNT(DISTINCT customer.customer_id) AS customers,
+SUM(rental_totals.rentals) AS rentals,
+ROUND(SUM(payment_totals.spent), 2) AS revenue,
+ROUND(SUM(payment_totals.spent) / COUNT(DISTINCT customer.customer_id), 2) AS revenue_per_customer
+FROM customer
+JOIN address ON customer.address_id = address.address_id
+JOIN city    ON address.city_id = city.city_id
+JOIN country ON city.country_id = country.country_id
+LEFT JOIN (SELECT customer_id, COUNT(*) AS rentals
+           FROM rental
+           GROUP BY customer_id) AS rental_totals
+ON customer.customer_id = rental_totals.customer_id
+LEFT JOIN (SELECT customer_id, SUM(amount) AS spent
+           FROM payment
+           GROUP BY customer_id) AS payment_totals
+ON customer.customer_id = payment_totals.customer_id
+GROUP BY country.country
+ORDER BY rentals DESC"
+
+countries <- dbGetQuery(mydb, q1)
+top_countries <- head(countries, 10)
+
+#plot for q1
+ggplot(top_countries, aes(x = reorder(country, rentals), y = rentals))+
+  geom_col(fill = "royalblue3")+
+  coord_flip()+
+  labs(title = "Top 10 Countries by Movie Rentals",
+       x = "Country",
+       y = "Movie Rentals")
+
+```
+
+This graph shows the top 10 countries with the highest number of movie rentals. India is #1 with 1572 rentals, and Indonesia is #10 with 367 rentals.
+
+```{r}
+# table for q1
+knitr::kable(head(top_countries, 10), 
+             digits = 2, 
+             col.names = c("Country", "Customers", "Rentals", "Total Revenue", "Revenue per Customer"), 
+             caption = "Top 10 countries by Movie Rentals")
+```
+
+This table shows additional details, specifically the total revenue and the revenue per customer. Even though India and China both have a very high total revenue compared to the other top 10 countries, their revenues per customer are lower or about the same as the other countries in the top 10. This shows that the biggest countries do not generate a higher revenue because of "big spenders," but because they have a greater number of customers.
+
+2.  **Do a few customers generate the highest amount of revenue?**
+
+I rank customers by their total spending, divide them into 10 groups of equal size, and measure the percent of total revenue from each group. This provides more information about the customer base, where revenue is coming from, and can help determine whether or not a promotion for top customers would be productive.
+
+```{r}
+q2 <- 
+  "WITH spend AS (
+    SELECT customer_id, SUM(amount) AS total FROM payment GROUP BY customer_id
+  ), ranked AS (
+    SELECT total, NTILE(10) OVER (ORDER BY total DESC) AS decile FROM spend
+  )
+SELECT decile,
+  ROUND(SUM(total), 2) AS revenue,
+  ROUND(100 * SUM(total) / SUM(SUM(total)) OVER (), 1) AS pct_of_revenue
+FROM ranked
+GROUP BY decile
+ORDER BY decile"
+
+customer_deciles <- dbGetQuery(mydb, q2)
+#graph for q2
+ggplot(customer_deciles, aes(x = factor(decile), y = pct_of_revenue, fill = (decile == 1)))+
+  geom_col(show.legend = F)+
+  geom_text(aes(label = paste0(pct_of_revenue, "%")), vjust = -0.4, size = 3.5)+
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
+  scale_fill_manual(values = c("TRUE" = "royalblue3", "FALSE" = "lightsteelblue3"))+
+  labs(title = "% of Total Revenue by Customer Group",
+       x = "Customer group 
+       (1 is the topp 10% of customers, 10 is the bottom 10%)",
+       y = "% of total revenue")
+```
+
+\
+
+This graph shows the % of total revenue brought in by each decile of customers. As shown, the top 10% of customers produced 14.3% of total revenue, and the bottom 10% produced 6.3% of total revenue. Although the groups do vary, the top deciles do not produce a significantly greater portion of the total revenue, meaning that a promotion for the top percentage of customers would have limited impact.
+
+\
+
+3.  **Do the most-rented movies come from the most popular genres?**
+
+Genres are ranked by total number of rentals, and each genres single most-rented film is identified to determine whether or not popular movies come from the most popular genres.
+
+```{r}
+q3 <- 
+  "WITH g AS (
+  SELECT cat.name AS genre, f.title, COUNT(*) AS rentals
+  FROM rental r
+  JOIN inventory i      ON r.inventory_id = i.inventory_id
+  JOIN film f           ON i.film_id = f.film_id
+  JOIN film_category fc ON f.film_id = fc.film_id
+  JOIN category cat     ON fc.category_id = cat.category_id
+  GROUP BY cat.name, f.title
+), ranked AS (
+  SELECT genre, title, rentals,
+         SUM(rentals) OVER (PARTITION BY genre) AS genre_total,
+         ROW_NUMBER() OVER (PARTITION BY genre ORDER BY rentals DESC) AS rn
+  FROM g
+)
+SELECT genre, genre_total, title AS top_film, rentals AS top_film_rentals
+FROM ranked WHERE rn = 1
+ORDER BY genre_total DESC"
+  
+genres <- dbGetQuery(mydb, q3)
+
+#graphs for q3
+  ggplot(genres, aes(x = fct_reorder(genre, genre_total), y = as.numeric(genre_total)))+
+    geom_col(fill = "lightsteelblue")+
+    geom_text(aes(label = paste0(genre_total)), hjust=1.2, size = 3.5)+
+    coord_flip()+
+    labs(title = "Total number of movie rentals per genre",
+         x = "Movie Genre", 
+         y = "Rentals")
+  
+  
+ggplot(genres, aes(x = fct_reorder(genre, genre_total), y = as.numeric(top_film_rentals)))+
+  geom_col(fill = "lightsteelblue")+
+  coord_flip()+
+  geom_text(aes(label = paste0(top_film_rentals)), hjust= 1.2, size = 3.5)+
+  labs(title = "Number of Rentals from the top film in each genre",
+         x = "Movie Genre", 
+         y = "Rentals of the top film")
+
+
+```
+
+As shown by the first graph, the genre with the most number of movie rentals is Sports with 1179 rentals. The genre with the fewest movie rentals is Music with 830 rentals. However, as shown by the second graph, there is almost no variability in the number of rentals for the top film in each genre. This demonstrates how top films in popular genres were not rented noticeably more than top films in less popular genres, meaning that genre has limited effect on popularity.
+
+4.  **How does "star power" affect movie rentals?**
+
+I identified the actors whose films were rented the most, then I compared the total number of rentals that the actor has with average number of rentals per film to distinguish between the actors who appear in many films from actors whose films perform best.
+
+```{r}
+q4 <- 
+"SELECT CONCAT(a.first_name, ' ', a.last_name) AS actor,
+       COUNT(DISTINCT fa.film_id) AS films,
+       COUNT(r.rental_id) AS rentals,
+       ROUND(COUNT(r.rental_id) / COUNT(DISTINCT fa.film_id), 1) AS rentals_per_film
+FROM actor a
+JOIN film_actor fa ON a.actor_id = fa.actor_id
+JOIN inventory i   ON fa.film_id = i.film_id
+JOIN rental r      ON i.inventory_id = r.inventory_id
+GROUP BY a.actor_id, actor
+ORDER BY rentals DESC
+LIMIT 15"
+
+top_actors <- dbGetQuery(mydb, q4)
+
+#q4 plot
+ggplot(top_actors, aes(x = fct_reorder(actor, rentals), y = as.numeric(rentals), fill = as.numeric(rentals_per_film))) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Top 15 Actors by Total Rentals",
+       x = NULL, y = "Total rentals", fill = "       Average 
+       number of 
+       rentals per film")
+
+```
+
+From this table we can see that the "star power" effect is very limited. The actors with the highest number of total rentals do not appear to have a higher average number of rentals per film, meaning that the reason their total is higher is mainly because they appear in more films, not because their movies are rented by more customers.
+
+\
+
+**Conclusion and Recommendations for Management**
+
+From this analysis, it's clear that Sakila's business is distributed broadly, rather than reliant on one country, movie genre, actor, or customer. Countries with the most rentals earned them from having more customers, not as a result of big spenders. Customer spending was spread fairly evenly across all groups, every genre produced films with about the same level of popularity, and actors with the highest amount of rentals were those who appeared in the most films.
+
+Moving forward, I would focus efforts on expanding the customer base, especially in largest markets such as India and China. I would suggest offering promotions to a wide share of customers, rather than just those at the top, because top spenders do not account for a disproportionate share of total revenue. I recommend keeping a wide variety of films and not prioritizing movies from specific actors.
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+**Appendix**
+
+```{r}
+#| ref.label: !expr knitr::all_labels()
+#| echo: true
+#| eval: false
+```

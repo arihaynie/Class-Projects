@@ -1,0 +1,179 @@
+---
+title: "Football Scouting Report"
+author: Arianna Haynie
+format: pdf
+execute: 
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup, include = FALSE}
+library(ggplot2)
+library(patchwork)
+library(tidyverse)
+library(DBI)
+library(RMariaDB)
+library(tidyr)
+library(dplyr)
+library(forcats)
+library(scales)
+library(knitr)
+
+Sys.setenv(
+  MARIADB_TLS_DISABLE_PEER_VERIFICATION = "1"
+)
+mydb <- dbConnect(
+  RMariaDB::MariaDB(),
+  user = "stat286",
+  password = "Cougars24!",
+  dbname = "football",
+  host = "statdb.byu.edu"
+)
+
+```
+
+**Introduction**
+
+The league's scouting department is interested in identifying talented players across the English leagues. This report summarizes data collected on games from 2014-2020, and aims to answer the following questions:
+
+1.  Which factors contribute the most to team success?
+2.  Which players have the highest expected goals on average?
+3.  Which players have the most assists?
+4.  Which players make the most key passes?
+
+Each section presents a graphic followed by interpretation, and the report concludes with specific scouting recommendations for the league based on the analysis.
+
+1.  **Which factors contribute the most to team success?**
+
+Based on statistical analysis performed on the team statistics, average number of passes per defensive action, average amount of shots taken per game, and average number of fouls per game were all significant factors contributing to overall team success. The following scatter-plots show the relationship between these factors with average points scored per game.
+
+```{r}
+teams <- 
+  "SELECT name, season, SUM(points) AS points, AVG(xGoals) AS avg_xg, 
+ AVG(shots) AS avg_shots,
+ AVG(fouls) AS avg_fouls,
+ AVG(goals) AS avg_goals,
+ AVG(shotsOnTarget) AS avg_sot, 
+ AVG(redCards) AS red,
+ AVG(yellowCards) AS yellow, 
+ AVG(ppda) AS avg_ppda
+ FROM (SELECT name, season, xGoals, shots, fouls, goals, shotsOnTarget, redCards, 
+ yellowCards, ppda,
+ CASE WHEN result = 'W' THEN 3
+ WHEN result = 'D' THEN 1
+ ELSE 0 END AS points
+ FROM teamstats JOIN teams ON teamstats.teamID = teams.teamID) AS t
+ GROUP BY name, season
+ ORDER BY points DESC"
+
+teamsq <- dbGetQuery(mydb, teams)
+
+team_lm <- lm(points ~ avg_shots + avg_ppda + avg_fouls, data = teamsq)
+# summary(team_lm)
+
+ggplot(data = teamsq, mapping = aes(x = avg_shots, y = avg_goals))+
+  geom_point()+
+  geom_smooth(method = lm)+
+  labs(title = "Points by Shots", x = "Average number of shots per game", 
+       y = "Average points per game")
+
+ggplot(data = teamsq, mapping = aes(x = avg_ppda, y = points))+
+  geom_point()+
+  geom_smooth(method = lm)+
+  labs(title = "Points by Passess Per Defensive Action",
+       x = "Average number of passes per defensive action", y = "Average points per game")
+
+
+ggplot(data = teamsq, mapping = aes(x = avg_fouls, y = avg_goals))+
+  geom_point()+
+  geom_smooth(method = lm)+
+  labs(title = "Points by Fouls",
+       x = "Average fouls", y = "Average points per game")
+
+```
+
+As shown by the graphs, as a team's average amount of fouls increases, their average points score decreases. This makes sense, as fouls and errors often result in penalties that can cause set-backs for a team. It's important to limit unnecessary fouling when possible to prevent penalties. As passes per defensive action decrease, the amount of points scored increases. This follows as a lower number of passes per defensive action indicates a greater amount of defensive pressure. Finally, as average amount of shots taken increases, the average points scored increases. Teams that generate more shots tend to earn more points, suggesting that offensive activity is associated with team success. Overall, when scouting players it will be important to look for those who contribute the most in assisting and scoring goals, can put pressure on with defense, and who don't have a habit of fouling. Expected goals is also very highly correlated with team success, so this will also be an important metric to estimate player value.
+
+2.  **Which players have the highest expected goals on average?**
+
+The following table displays the 15 players with the highest expected goals on average, with their positions.
+
+```{r}
+avg_xG <-
+  "SELECT AVG(xGoals) AS avg_exp, name, position
+ FROM appearances JOIN players ON appearances.playerID = players.playerID
+ GROUP BY appearances.playerID, position
+ ORDER BY avg_exp DESC
+"
+xGq <- dbGetQuery(mydb, avg_xG)
+
+xGq |> 
+  head(15) |> 
+  kable(
+    digits = 3,
+    col.names = c("Average Expected Goals", "Player", "Position"),
+    caption = "Top 15 Players by Average Expected Goals"
+  )
+```
+
+As shown by the table, Boulaye Dia has by far the highest expected goals on average, almost 1 entire goal higher than the rest of the players in the top 15. All of the players in the table are either forwards or midfielders, which makes sense as they are the players making the most offensive plays.
+
+3.  **Which players have the most assists?**
+
+The following table displays the 15 players with the most assists, and their positions.
+
+```{r}
+total_assist <- 
+"SELECT SUM(assists) AS total_assists, name, position
+ FROM appearances JOIN players ON appearances.playerID = players.playerID
+ GROUP BY appearances.playerID, name,  position
+ ORDER BY total_assists DESC"
+
+total_assistq <- dbGetQuery(mydb, total_assist)
+
+total_assistq |> 
+  head(15) |> 
+  kable(digits = 3,
+        col.names = c("Assists", "Player", "Position"), caption = "Top 15 Players by Assists")
+
+```
+
+As shown by the table, Luis Suárez has the highest number of assists at 63. Another player that stands out is Jordi Alba, as he is the only defensive player in the top 15.
+
+4.  **Which players make the most key passes?**
+
+The following table displays the 15 players with the most key passes, and their positions.
+
+```{r}
+keypass <- 
+  "SELECT SUM(keyPasses) AS passes, name, position
+ FROM appearances JOIN players ON appearances.playerID = players.playerID
+ GROUP BY appearances.playerID, position
+ ORDER BY passes DESC"
+
+keypassq <- dbGetQuery(mydb, keypass)
+
+keypassq |> 
+  head(15) |> 
+  kable(digits = 3, 
+        col.names = c("Key Passes", "Player", "Position"), 
+        caption = "Top 15 Players by Key Passes")
+
+```
+
+Mesut Özil is the player with the most key passes at 422. Another observation is that many of these same players appear in the top 15 of the other 2 tables. Notably, Neymar and Dimitri Payet both appear in all 3 of the top 15, showing their skill and versatility.
+
+**Conclusion**
+
+From the analysis, it is clear that many factors contribute to overall team success. The most important are metrics related to a player's ability to either score or create opportunities for their teammates to score. Defense is also important, but there are less metrics available from the data to examine defensive value of players. Further research should be conducted to evaluate defensive contributions.
+
+Following the analysis, I recommend that the following 5 players be recruited:
+
+1.  Neymar (left forward)- Neymar is was in the top 15 for expected goals, assists, and key passes. This shows that he is a well-rounded and consistent player that makes many key plays for scoring.
+2.  Dimitri Payet (central attacking midfielder)- Same as Neymar, Payer was in the top 15 for all of the analyzed metrics, showing his ability.
+3.  Jordi Alba (left defender)- From all of the tables, Alba was the only defensive player to make any of the top 15. Being in the top 15 for assists shows his versatility and skill as a player. This recruit would also balance out the lineup by adding defense.
+4.  Toni Kroos (central midfielder)- Kroos was #2 for key passes and #4 for assists. This shows that he consistently makes or participates in critical plays and contributes well as a team player.
+5.  Roberto Torres (right forward)- Torres is ranked #2 for expected goals, proving his ability to score. Having a left defender will also balance the lineup to avoid recruiting multiple players that play the same position.
+
+This list is not exhaustive, but I feel confident that these 5 players will have a significant impact on team success. The list is balanced with various positions and includes players that are able to score but are also capable of supporting their teammates in crucial moments.

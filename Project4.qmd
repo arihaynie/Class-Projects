@@ -1,0 +1,208 @@
+---
+title: "Hospital Management Report"
+format: pdf
+author: "Arianna Haynie"
+execute: 
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup, include = FALSE}
+library(ggplot2)
+library(patchwork)
+library(tidyverse)
+library(DBI)
+library(RMariaDB)
+library(tidyr)
+
+Sys.setenv(
+  MARIADB_TLS_DISABLE_PEER_VERIFICATION = "1"
+)
+
+mydb <- dbConnect(
+  RMariaDB::MariaDB(),
+  user = "stat286",
+  password = "Cougars24!",
+  dbname = "hospital",
+  host = "statdb.byu.edu"
+)
+```
+
+\
+
+\
+
+\
+
+\
+
+Introduction
+
+Hospital records contain meaningful information regarding patients, diagnoses, treatments, doctors, nurses, and more. These records can be analyzed and used to answer questions about efficiency and efficacy in serving each patient. This report aims to answer the following 3 questions:
+
+1.  Which types of surgeries are the most common?
+2.  What is the average length of hospital stay for each kind of diagnosis?
+3.  Which nurses have the biggest workloads?
+
+Each section presents a graphic followed by a brief interpretation, and the report concludes with recommendations for management.
+
+\
+
+\
+
+\
+
+\
+
+1.  **Which type of surgeries are the most common?**
+
+Surgeries are grouped by type, and then totaled. The following graphic shows the top 20 most common surgery types with counts.
+
+```{r}
+type <- 
+  "SELECT COUNT(surgery_type) AS count, surgery_type
+ FROM surgeryrecord
+ GROUP BY surgery_type
+ ORDER BY count DESC"
+
+surgery_type <- dbGetQuery(mydb, type)
+
+surgery_type20 = head(surgery_type, 20)
+
+ggplot(data = surgery_type20, mapping = aes(x = fct_reorder(surgery_type, count), y = as.numeric(count)))+
+  geom_col(fill = "seagreen")+
+  geom_text(aes(label = count), hjust = -0.15, size = 3)+
+  coord_flip()+
+  labs(title = "20 Most Common Surgeries", x = "Surgery Type", y = "Number of Surgeries")
+```
+
+Overall, there is not much variability in the frequency of the different kinds of surgeries. This suggests that surgical demand is distributed across several different types rather than being concentrated in one specific area. Emergency Surgery is the most common type of surgery, at 39. This makes sense, as emergency surgeries are performed to address serious, life threatening conditions that cannot safely wait for a scheduled procedure or for the trial of other treatments.
+
+\
+
+\
+
+\
+
+\
+
+\
+
+\
+
+2.  **What is the average length of hospital stay for each kind of diagnosis?**
+
+Length of stay is calculated from the difference between the admission date and the discharge date. Patients are grouped by diagnosis and the average stay length is calculated within each group. The following graphic shows the average length of hospital stay for each diagnosis.
+
+```{r}
+dates <-
+"SELECT AVG(DATEDIFF(discharge_Date, admission_Date)) AS avg_days, diagnosis
+ FROM bedrecords JOIN medicalrecord ON bedrecords.patient_ID = medicalrecord.patient_ID
+ GROUP BY diagnosis
+ ORDER BY avg_days DESC"
+
+stay <- dbGetQuery(mydb, dates)
+
+ggplot(stay, aes(x = fct_reorder(diagnosis, avg_days), y = avg_days))+
+  geom_col(fill = "seagreen")+
+  geom_text(aes(label = round(avg_days,2)), hjust = -0.13, size = 3)+
+  coord_flip()+
+  labs(title = "Average Length of Stay by Diagnosis", x = "Diagnosis", y = "Average Number of Days")
+
+```
+
+As shown by the graphic, patients diagnosed with Bronchitis have the longest average hospital stay at 8.9 days. This may be because inflammation and respiratory complications often have a slower recovery. Patients with underlying health conditions such as asthma or COPD are at a higher risk and may require additional treatments and monitoring, which could result in extended hospitalization as well. I found it interesting that Developmental Language Disorder has a relatively high hospitalization time at 7.15 days. This may be as a result of co-occurring conditions or communication difficulties, but further investigation may be necessary to determine whether this is a result of the disorder itself or other conditions. Similarly, anxiety and depression have curiously high average hospital stays at 7.08 and 4.12 days, respectively.
+
+\
+
+\
+
+\
+
+\
+
+3.  **Which nurses have the biggest workload?**
+
+I totaled how many times each nurse was marked on a room or bed record to determine the workload for each individual nurse, then I averaged the record count among each department. The following graphic shows the average nurse workload for each department.
+
+```{r}
+nurse_workload <- "
+ SELECT department.dept_Name,
+ (SELECT AVG(bed_count)
+ FROM (SELECT nurse.dept_Id,
+ COUNT(bedrecords.nurse_Id) AS bed_count
+ FROM nurse
+ LEFT JOIN bedrecords
+ ON nurse.nurse_Id = bedrecords.nurse_Id
+ GROUP BY nurse.nurse_Id, nurse.dept_Id) AS bed_avg
+ WHERE bed_avg.dept_Id = department.dept_Id) AS avg_bed_count,
+ (SELECT AVG(room_count)
+ FROM (SELECT nurse.dept_Id, COUNT(roomrecords.nurse_Id) AS room_count
+ FROM nurse
+ LEFT JOIN roomrecords
+ ON nurse.nurse_Id = roomrecords.nurse_Id
+ GROUP BY nurse.nurse_Id, nurse.dept_Id) AS room_avg
+ WHERE room_avg.dept_Id = department.dept_Id) AS avg_room_count
+ FROM department 
+ ORDER BY avg_bed_count DESC"
+
+work <- dbGetQuery(mydb, nurse_workload)
+
+
+work_long <- pivot_longer(
+  work,
+  cols = c(avg_bed_count, avg_room_count),
+  names_to = "bed_room",
+  values_to = "count"
+)
+work_long <- na.omit(work_long)
+ggplot(work_long, aes(x = reorder(dept_Name, count, FUN = sum), y = count, fill = bed_room)) +
+  geom_col(position = "stack") +
+  geom_text(
+    data = work_long %>%
+      group_by(dept_Name) %>%
+      summarise(total = sum(count)),
+    aes(x = dept_Name, y = total, label = round(total,2)),
+    inherit.aes = FALSE,
+    hjust = -0.1, size = 3) +
+  scale_fill_manual(
+    name = "Record Type",
+    values = c("avg_bed_count" = "lightskyblue3", "avg_room_count" = "seagreen"),
+    labels = c("avg_bed_count" = "Bed Records", "avg_room_count" = "Room Records"))+
+  coord_flip() +
+  labs(title = "Average Nurse Workload by Department", y = "Average number of Records per nurse",
+       x = "Department", fill = 
+         "Bed Record or
+Room Record" )
+```
+
+As shown by the graph, nurses in the Sexology department appear to have the highest workload, followed by nurses in Dermatology, Cardiology, and Neurology. This could be a result of higher patient volume or staffing levels. It is important to note that the data is unable to depict the complexity of care required in each department, so although some nurses have a higher number of patients to monitor, other nurses might have patients with more specific and complex medical needs.
+
+\
+
+\
+
+\
+
+\
+
+**Conclusions and Recommendations for Management**
+
+Based on the findings in the report, there are multiple areas where the hospital could improve efficiency and patient care. First, as Emergency Surgeries were the most common, it is recommended the emergency departments have sufficient staffing, equipment, and resources to ensure that urgent medical situations can be handled without delays.
+
+Secondly, more investigation should be done with respect to the diagnoses with the longest average hospitalizations. Specifically with conditions such as Developmental Language Disorder, Anxiety, and Depression, as the hospitalization lengths are suspiciously high. Understanding the factors contributing to these extended stays will help management improve diagnosis, treatment, and discharge processes.
+
+Finally, management should evaluate staffing levels across the departments to ensure balance. Sexology, Dermatology, Cardiology, and Neurology had the highest average nurse workload, which may indicate that specific departments require additional staffing or other resources. However, workload should not be determined by room and bed records only. It is important to consider the complexity of patient care in each department as well. Further analysis of patient volume, staffing, and care requirements will help management make more informed decisions about staff and resource allocation.
+
+By addressing these areas, the hospital is likely to increase in care efficiency while maintaining high standards for patient care.
+
+\
+
+\
+
+\
+
+\
+
+\
